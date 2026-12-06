@@ -27,6 +27,7 @@ color_correction.ipynb               -> histogram matching, red_pop LUT, HSV
 process_image.ipynb                  -> threshold, straighten, otsu
 """
 
+import colorsys
 from pathlib import Path
 
 import cv2
@@ -43,6 +44,9 @@ from skimage.exposure import match_histograms
 # =============================================================================
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
+
+# Default reference for match_histograms_rgb (image 0282)
+REFERENCE_PATH = Path("./unprocessed/FRAN_0124_0282_L.jpg")
 
 
 def list_filenames(in_dir="./unprocessed"):
@@ -266,6 +270,35 @@ def apply_red_pop(images):
     return cc_images
 
 
+# HSV version of red_pop. Use after match_histograms_hsv (or hsv_match_histograms), NOT after
+# match_histograms_rgb: per-channel RGB matching shifts the hue of paper and
+# stains towards red, so a hue rule would see them as red too.
+# Thresholds measured on 3365 / 0282 after HSV matching:
+#   red/pink ink  hue 2..18 deg, S 0.45-0.70     stains/creases hue 29..43 deg
+#   paper         hue 36..42 deg, S ~0.18, V ~0.86
+def red_pop_hsv(r, g, b):
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)            # h in 0-1, 0 = red
+    hue = h * 360 if h * 360 <= 180 else h * 360 - 360  # degrees, -180..180
+    if abs(hue) < 20 and s > 0.4 and v > 0.1:  # red-coloured, saturated, not near-black (hue is noise there)
+        return (1.0, 0.0, 0.0)  # red
+    elif v < 0.5:                               # dark
+        return (0.0, 0.0, 0.0)  # black
+    return (1.0, 1.0, 1.0)      # white
+
+
+def make_red_pop_hsv_lut():
+    """Same LUT mechanism as make_red_pop_lut, with the HSV rule."""
+    return ImageFilter.Color3DLUT.generate(50, red_pop_hsv)
+
+
+def apply_red_pop_hsv(images):
+    """Recolor to red / black / white with the HSV red_pop_hsv LUT.
+    Drop-in replacement for apply_red_pop when the previous step is
+    hsv_match_histograms / match_histograms_hsv."""
+    lut = make_red_pop_hsv_lut()
+    return [img.convert("RGB").filter(lut) for img in images]
+
+
 def make_gradient():
     """color_correction cell 15. Red/green gradient test image (returned as a list of one)."""
     # Making a gradient image to show it on
@@ -336,6 +369,23 @@ def hsv_match_histograms(images, reference=None, channel=None):
     if channel is None:
         return mhimages_rgb
     return [Image.fromarray(mhimage[..., channel].astype(np.float32)) for mhimage in mhimages]
+
+
+def match_histograms_hsv(images, reference=None):
+    """Same idea as hsv_match_histograms (match S and V to the reference, keep H),
+    but with OpenCV 8-bit HSV: seconds instead of minutes on the large scans.
+    Reference defaults to image 0282 (REFERENCE_PATH), like match_histograms_rgb.
+    Returns RGB images."""
+    if reference is None:
+        reference = Image.open(REFERENCE_PATH)
+    ref_hsv = cv2.cvtColor(np.asarray(reference.convert("RGB")), cv2.COLOR_RGB2HSV_FULL)
+    results = []
+    for img in images:
+        hsv = cv2.cvtColor(np.asarray(img.convert("RGB")), cv2.COLOR_RGB2HSV_FULL)
+        for c in (1, 2):  # S and V only; H untouched
+            hsv[..., c] = match_histograms(hsv[..., c], ref_hsv[..., c]).clip(0, 255).astype(np.uint8)
+        results.append(Image.fromarray(cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB_FULL)))
+    return results
 
 
 # =============================================================================
