@@ -8,6 +8,16 @@ Every processing function takes a list of PIL.Image.Image objects and returns a
 new list of PIL.Image.Image objects (the input list is not modified).
 Display functions take the same lists and draw them with matplotlib.
 
+Disclaimer
+----------
+This library was created largely via LLM. It was instructed to package all
+of the operations performed in our individual experiments as functions with
+a consistent datatype used as parameters and return values. Hopefully this 
+is a reasonable use as outlined in the generative AI policy in the syllabus.
+This file contains many redundant functions which are not used in the final pipeline,
+as it displays the full pallette of functions we have experimented with in this
+project.
+
 Sources
 -------
 atif_experiments_A1_stain.ipynb      -> crop, remove_stains, dark pixel display
@@ -185,9 +195,9 @@ def gaussian_blur(images):
 
 def match_histograms_rgb(images, reference=None):
     """color_correction cell 6. Per-channel RGB histogram matching to reference
-    (defaults to images[0], as in the notebook)."""
+    (defaults to image 0282, loaded from REFERENCE_PATH)."""
     if reference is None:
-        reference = images[0]
+        reference = Image.open(REFERENCE_PATH)
     reference = np.asarray(reference.convert("RGB"))
     mimages = []
 
@@ -195,6 +205,21 @@ def match_histograms_rgb(images, reference=None):
         mimages.append(Image.fromarray(match_histograms(np.asarray(img.convert("RGB")), reference, channel_axis=-1).clip(0, 255).astype(np.uint8)))
     return mimages
 
+def match_histograms_channel(images, channel, reference=None):
+    """Histogram-match a single RGB channel ("R", "G" or "B") to the same
+    channel of reference (defaults to images[0]); the other two channels are
+    left untouched. Returns RGB images."""
+    if reference is None:
+        reference = images[0]
+    c = "RGB".index(channel)
+    reference = np.asarray(reference.convert("RGB"))[..., c]
+    mimages = []
+
+    for img in images:
+        rgb = np.array(img.convert("RGB"))
+        rgb[..., c] = match_histograms(rgb[..., c], reference).clip(0, 255).astype(np.uint8)
+        mimages.append(Image.fromarray(rgb))
+    return mimages
 
 def get_channel(images, channel):
     """color_correction cells 9 / 11. channel = "R", "G" or "B"."""
@@ -368,6 +393,16 @@ def straighten(images):
     """process_image cell 3. Estimate tilt with the Hough transform and rotate."""
     return rotate(images, estimate_tilt(images))
 
+def straighten_rgb(images, angles=None):
+    """Straighten colour images. The tilt is estimated once per image with
+    estimate_tilt (on the thresholded image, as in process_image.ipynb), then
+    each R, G and B channel is rotated by that angle with rotate and the
+    channels are merged back together. Pass angles to reuse ones you already
+    have. Returns RGB images."""
+    if angles is None:
+        angles = estimate_tilt(threshold(images))
+    rotated = [rotate(get_channel(images, channel), angles) for channel in "RGB"]
+    return [Image.merge("RGB", rgb) for rgb in zip(*rotated)]
 
 def otsu_threshold(images):
     """process_image cell 6 (threshold step). Otsu threshold per image.
@@ -407,8 +442,10 @@ def histPlot(images, labels=None, graph_color="#2F3F7F", img_color="gray", title
     plt.tight_layout()
 
 
-def show_images(images, img_ids):
+def show_images(images, img_ids=None, title=""):
     """color_correction cell 3. One row of images with titles (needs 2+ images)."""
+    if img_ids is None:
+        img_ids = [""] * len(images)
     # Plot
     fig, axes = plt.subplots(1, len(images), figsize=(6 * len(images), 6))
 
@@ -417,6 +454,61 @@ def show_images(images, img_ids):
         ax.set_title(img_id)
         ax.axis("off")
 
+    if title:
+        fig.suptitle(title, fontsize=16)
+    plt.tight_layout()
+    plt.show()
+
+
+def show_images_crop(images, img_ids=None, title=""):
+    """Like show_images, but center-crops each image to a square (side = its
+    shorter edge) so every panel has the same shape."""
+    if img_ids is None:
+        img_ids = [""] * len(images)
+    squares = []
+    for img in images:
+        w, h = img.size
+        side = min(w, h)
+        left, top = (w - side) // 2, (h - side) // 2
+        squares.append(img.crop((left, top, left + side, top + side)))
+
+    fig, axes = plt.subplots(1, len(squares), figsize=(6 * len(squares), 6), squeeze=False)
+
+    for ax, img, img_id in zip(axes[0], squares, img_ids):
+        ax.imshow(img.convert("RGB"))
+        ax.set_title(img_id)
+        ax.axis("off")
+
+    if title:
+        fig.suptitle(title, fontsize=16)
+    plt.tight_layout()
+    plt.show()
+
+
+def show_images_fill(images, img_ids=None, title="", fill=(255, 255, 255)):
+    """Like show_images, but pads each image to a square (side = its longer
+    edge), centered, filling the empty space with `fill` (default white),
+    so every panel has the same shape without cutting anything off."""
+    if img_ids is None:
+        img_ids = [""] * len(images)
+    squares = []
+    for img in images:
+        img = img.convert("RGB")
+        w, h = img.size
+        side = max(w, h)
+        square = Image.new("RGB", (side, side), fill)
+        square.paste(img, ((side - w) // 2, (side - h) // 2))
+        squares.append(square)
+
+    fig, axes = plt.subplots(1, len(squares), figsize=(6 * len(squares), 6), squeeze=False)
+
+    for ax, img, img_id in zip(axes[0], squares, img_ids):
+        ax.imshow(img)
+        ax.set_title(img_id)
+        ax.axis("off")
+
+    if title:
+        fig.suptitle(title, fontsize=16)
     plt.tight_layout()
     plt.show()
 
