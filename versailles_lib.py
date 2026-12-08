@@ -471,7 +471,8 @@ def adaptive_color_restoration(images):
     rgb = np.array(img.convert("RGB")) / 255.0
     gray = color.rgb2gray(rgb)
 
-    smoothed = median_filter(gray, size=3)
+    # 5x5 median on the 2D grayscale array (not the list-based median_filter helper)
+    smoothed = filters.median(gray, morphology.footprint_rectangle((5, 5)))
 
     local_threshold = filters.threshold_local(smoothed, block_size=301, offset=0.03)
 
